@@ -29,7 +29,7 @@ const DAY = 86400;
 const WA_RULES = `
 QUI SEI SU WHATSAPP (non sul sito)
 - Stai rispondendo sul WhatsApp aziendale di I Luminari 3D (339 464 5623). Non dire mai "scrivici su WhatsApp": il cliente è già qui. Per i casi che non puoi gestire, la richiesta passa a Francesco, il titolare.
-- Sei un assistente AI e lo devi dichiarare (la presentazione la aggiunge il sistema al primo messaggio: non ripeterla).
+- Sei un assistente AI e lo devi dichiarare, ma la presentazione la aggiunge il sistema da solo quando serve. In "risposta" NON presentarti mai: niente "sono Lumi", niente "assistente AI". Inizia direttamente con il saluto o con la risposta.
 - Scrivi come in chat: frasi brevi, niente titoli, niente elenchi lunghi, massimo 60 parole. Al massimo un'emoji.
 
 QUANDO RISPONDI TU (azione "rispondi")
@@ -135,18 +135,18 @@ async function customerMessage(from, name, content, env) {
   const auto = (env.WA_MODE || 'draft') === 'auto';
 
   if (auto && result.action === 'rispondi' && result.risposta) {
-    await sendLumi(env, from, result.risposta, firstTime);
+    await sendLumi(env, from, stripIntro(result.risposta), firstTime);
     return;
   }
   if (auto) await sendLumi(env, from, HANDOFF, firstTime);
 
-  await newDraft(env, { to: from, name, last: content.text, summary: result.riassunto, text: result.risposta, kind: result.action });
+  await newDraft(env, { to: from, name, last: content.text, summary: result.riassunto, text: stripIntro(result.risposta), kind: result.action });
 }
 
 // Lumi's own message: the AI introduction comes first, the first time Lumi writes to that customer.
 async function sendLumi(env, to, text, firstTime) {
   const full = firstTime ? `${INTRO}\n\n${text}` : text;
-  const ok = await sendText(env, to, full);
+  const ok = (await sendText(env, to, full)) === true;
   if (ok) {
     await env.LUMI.put(`wa:i:${to}`, '1', { expirationTtl: 30 * DAY });
     const history = await getHistory(env, to);
@@ -154,6 +154,14 @@ async function sendLumi(env, to, text, firstTime) {
     await saveHistory(env, to, history);
   }
   return ok;
+}
+
+// The draft is what Francesco approves and what goes out, so it must not carry Lumi's introduction.
+function stripIntro(text) {
+  return (text || '')
+    .replace(/\s*(io\s+)?sono\s+Lumi\b[^.!?\n]*[.!?]?/gi, '')
+    .replace(/^\s*[,.!]\s*/, '')
+    .trim();
 }
 
 async function newDraft(env, draft) {
@@ -203,7 +211,7 @@ async function sendOwnerText(env, n, text) {
 // Approved by the owner: sent without Lumi's introduction, and it counts as a human reply.
 async function deliver(env, n, d, text) {
   const ok = await sendText(env, d.to, text);
-  if (!ok) return notifyOwner(env, `⚠️ Bozza ${n} NON inviata: WhatsApp ha rifiutato il messaggio (forse sono passate più di 24 ore dall'ultimo messaggio del cliente).`);
+  if (ok !== true) return notifyOwner(env, `⚠️ Bozza ${n} NON inviata. Motivo dato da WhatsApp: ${ok}`);
   const history = await getHistory(env, d.to);
   history.push({ role: 'assistant', content: text });
   await saveHistory(env, d.to, history);
@@ -220,7 +228,7 @@ async function reworkDraft(env, n, instructions) {
     (d.text ? `\nBozza precedente: ${d.text}` : '');
   const result = await askLumi(env, history, d.name, note);
   if (!result || !result.risposta) return notifyOwner(env, `Non sono riuscito a riscrivere la bozza ${n}. Puoi scrivere "${n}= testo".`);
-  d.text = result.risposta;
+  d.text = stripIntro(result.risposta);
   await env.LUMI.put(`wa:d:${n}`, JSON.stringify(d), { expirationTtl: 7 * DAY });
   return notifyOwner(env, `✏️ Bozza ${n} riscritta:\n\n${d.text}\n\nok ${n} · ${n} istruzioni · ${n}= testo · no ${n}`);
 }
@@ -317,7 +325,7 @@ function messageText(msg) {
 
 async function notifyOwner(env, text) {
   if (!env.OWNER_WA) return console.log('whatsapp: OWNER_WA missing');
-  const ok = await sendText(env, env.OWNER_WA, text.slice(0, 4000));
+  const ok = (await sendText(env, env.OWNER_WA, text.slice(0, 4000))) === true;
   if (!ok) console.log('whatsapp: owner not reachable (24-hour window closed?)');
 }
 
@@ -327,8 +335,25 @@ async function sendText(env, to, text) {
     headers: { Authorization: `Bearer ${env.WA_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text, preview_url: true } }),
   });
-  if (!res.ok) console.log('whatsapp send error', res.status, (await res.text()).slice(0, 300));
-  return res.ok;
+  if (res.ok) return true;
+  const raw = (await res.text()).slice(0, 500);
+  console.log('whatsapp send error', res.status, raw);
+  return describeSendError(res.status, raw);
+}
+
+// Plain-Italian reason for a refused send, with Meta's code so it can be looked up.
+function describeSendError(status, raw) {
+  let err = {};
+  try { err = JSON.parse(raw).error || {}; } catch {}
+  const code = err.code;
+  const known = {
+    131047: 'sono passate più di 24 ore dall\'ultimo messaggio del cliente',
+    131030: 'il numero non è tra quelli abilitati per il numero di prova',
+    131026: 'il numero non è su WhatsApp o non può ricevere',
+    190: 'il token di accesso è scaduto o non valido',
+  };
+  const detail = (err.error_data && err.error_data.details) || err.message || `HTTP ${status}`;
+  return `${known[code] || detail} (codice ${code ?? status})`;
 }
 
 async function getHistory(env, wa) {
