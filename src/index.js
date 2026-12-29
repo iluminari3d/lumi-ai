@@ -2,6 +2,7 @@
 // It keeps the API key, adds Lumi's rules and the catalog, and limits how much anyone can use it.
 import { RULES } from './rules.js';
 import { handleWhatsApp } from './whatsapp.js';
+import { handleConnect } from './connect.js';
 
 const MODEL = 'claude-haiku-5-5';
 const MAX_TURNS = 12;          // messages kept from the conversation
@@ -11,7 +12,10 @@ const MAX_REPLY_TOKENS = 800;
 export default {
   async fetch(request, env, ctx) {
     // WhatsApp (Meta webhook): separate from the website chat below.
-    if (new URL(request.url).pathname === '/whatsapp') return handleWhatsApp(request, env, ctx);
+    const path = new URL(request.url).pathname;
+    if (path === '/whatsapp') return handleWhatsApp(request, env, ctx);
+    // One-off page to connect the company number (Meta Embedded Signup).
+    if (path === '/collega' || path === '/collega/fine') return handleConnect(request, env);
 
     const origin = request.headers.get('Origin') || '';
     const allowed = (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
