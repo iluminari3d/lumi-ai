@@ -330,9 +330,12 @@ async function notifyOwner(env, text) {
 }
 
 async function sendText(env, to, text) {
-  const res = await fetch(`${GRAPH}/${env.WA_PHONE_ID}/messages`, {
+  // After /collega the company number's token and ID live in KV and win over the variables.
+  const token = (await env.LUMI.get('wa:token')) || env.WA_TOKEN;
+  const phoneId = (await env.LUMI.get('wa:phone_id')) || env.WA_PHONE_ID;
+  const res = await fetch(`${GRAPH}/${phoneId}/messages`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${env.WA_TOKEN}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text, preview_url: true } }),
   });
   if (res.ok) return true;

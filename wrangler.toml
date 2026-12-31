@@ -18,4 +18,8 @@ SHOP_URL = "https://www.iluminari3d.com"
 ALLOWED_ORIGINS = "https://www.iluminari3d.com,https://iluminari3d.com,https://i-luminari.myshopify.com"
 PER_IP_DAILY = "40"
 SITE_DAILY = "1500"
+# WhatsApp: Meta app and business portfolio (not secret). WA_ES_CONFIG_ID = Facebook Login for Business configuration.
+WA_APP_ID = "1727059812107125"
+WA_BUSINESS_ID = "119382806242140"
+WA_ES_CONFIG_ID = "1903522564328880"
 # The API key is NOT here: it is set as a secret in the Cloudflare dashboard (ANTHROPIC_API_KEY).
